@@ -9,7 +9,6 @@ AD_USER="Administrator"
 REALM=$(echo "$DOMAIN" | tr '[:lower:]' '[:upper:]')
 
 # --- PRE-FLIGHT CHECKS ---
-# Compatible with both sh (dash) and bash syntax
 if [ "$(id -u)" -ne 0 ]; then
     echo "[ERROR] This script must be run as root or with sudo."
     exit 1
@@ -19,20 +18,26 @@ echo "======================================================================"
 echo " Starting Active Directory Configuration & Domain Join Process"
 echo "======================================================================"
 
+# --- FIX APT CDROM REPOSITORY ---
+echo "[0/6] Disabling obsolete CDROM repository entries..."
+sed -i 's/^deb cdrom:/# deb cdrom:/g' /etc/apt/sources.list 2>/dev/null
+sed -i 's/^deb file:\/cdrom/# deb file:\/cdrom/g' /etc/apt/sources.list 2>/dev/null
+
 # --- STEP 1: PERMANENT DNS RESOLUTION WITH FALLBACK ---
 echo "[1/6] Configuring primary DC DNS and fallback via systemd-resolved..."
-
-# Backup systemd-resolved configuration
 cp /etc/systemd/resolved.conf /etc/systemd/resolved.conf.bak
-
-# Inject the DC IP first, followed by the fallback IP, and specify the domain routing
 sed -i "s/#DNS=/DNS=$DC_IP $FALLBACK_DNS/g" /etc/systemd/resolved.conf
 sed -i "s/#Domains=/Domains=$DOMAIN/g" /etc/systemd/resolved.conf
 
-# Force systemd-resolved to reload and flush caches completely
 systemctl daemon-reload
 systemctl restart systemd-resolved
-systemd-resolve --flush-caches
+
+# Use modern resolvectl for Ubuntu 24.04+ with fallback to old command
+if command -v resolvectl >/dev/null 2>&1; then
+    resolvectl flush-caches
+else
+    systemd-resolve --flush-caches 2>/dev/null || true
+fi
 sleep 3
 
 # --- STEP 1.5: FIX .LOCAL mDNS CONFLICT ---
@@ -43,12 +48,11 @@ elif grep -q "mdns4_minimal dns" /etc/nsswitch.conf; then
     sed -i 's/mdns4_minimal dns/dns mdns4_minimal/g' /etc/nsswitch.conf
 fi
 
-# Test DNS network visibility immediately
 echo "[1.6/6] Verifying network connection to $DOMAIN..."
 if ! ping -c 1 "$DOMAIN" > /dev/null 2>&1; then
     echo "[WARNING] Initial ping failed. Retrying domain controller IP directly..."
     if ! ping -c 1 "$DC_IP" > /dev/null 2>&1; then
-        echo "[ERROR] Cannot reach the Domain Controller at $DC_IP. Check your network adapter."
+        echo "[ERROR] Cannot reach the Domain Controller at $DC_IP."
         exit 1
     fi
 fi
@@ -68,11 +72,11 @@ echo "[SUCCESS] Time synchronization complete."
 # --- STEP 3: PRE-SEEDING KERBEROS & INSTALLING PACKAGES ---
 echo "[3/6] Pre-seeding Kerberos configuration..."
 export DEBIAN_FRONTEND=noninteractive
-debconf-set-selections <<EOF
-krb5-config krb5-config/default_realm string $REALM
-krb5-config krb5-config/kerberos_servers string $DOMAIN
-krb5-config krb5-config/admin_server string $DOMAIN
-EOF
+
+# A completely flat configuration delivery prevents trailing space/EOF bugs
+echo "krb5-config krb5-config/default_realm string $REALM" | debconf-set-selections
+echo "krb5-config krb5-config/kerberos_servers string $DOMAIN" | debconf-set-selections
+echo "krb5-config krb5-config/admin_server string $DOMAIN" | debconf-set-selections
 
 apt-get install -y realmd sssd sssd-tools sssd-ad adcli krb5-user packagekit libpam-sss libnss-sss oddjob oddjob-mkhomedir > /dev/null
 
@@ -80,7 +84,6 @@ apt-get install -y realmd sssd sssd-tools sssd-ad adcli krb5-user packagekit lib
 echo "[4/6] Discovering domain environment..."
 realm discover "$DOMAIN"
 
-# Force clear any broken previous system states cleanly
 echo "[4.2/6] Clearing potential stale domain attachments..."
 realm leave "$DOMAIN" > /dev/null 2>&1
 
@@ -104,8 +107,20 @@ sed -i 's/fallback_homedir = \/home\/%u@%d/fallback_homedir = \/home\/%u/g' /etc
 
 systemctl restart sssd
 
-echo "[5/6] Enabling automatic PAM home directory creation on first login..."
+echo "[5.2/6] Enabling automatic PAM home directory creation on first login..."
 pam-auth-update --enable mkhomedir
+
+# --- STEP 5.5: GRANT SUDO TO DOMAIN ADMINS ---
+echo "[5.5/6] Granting administrative sudo rights to Domain Admins..."
+SUDOERS_AD_FILE="/etc/sudoers.d/domain-admins"
+
+if realm list | grep -q "$DOMAIN"; then
+    echo "%Domain\ Admins ALL=(ALL:ALL) NOPASSWD: ALL" > "$SUDOERS_AD_FILE"
+    chmod 0440 "$SUDOERS_AD_FILE"
+    echo "[SUCCESS] Sudo rules written safely to $SUDOERS_AD_FILE."
+else
+    echo "[WARNING] Domain check failed. Skipping sudoers modification."
+fi
 
 # --- STEP 6: VERIFY PERSISTENT CONFIGURATION ---
 echo "[6/6] Verifying system services..."
