@@ -30,10 +30,8 @@ sleep 3
 
 # --- FIX .LOCAL mDNS CONFLICT ---
 echo "[2/7] Adjusting nsswitch.conf for .local domain compatibility..."
-if grep -q "mdns4_minimal \[NOTFOUND=return\] dns" /etc/nsswitch.conf; then
-    sed -i 's/mdns4_minimal \[NOTFOUND=return\] dns/dns mdns4_minimal [NOTFOUND=return]/g' /etc/nsswitch.conf
-elif grep -q "mdns4_minimal dns" /etc/nsswitch.conf; then
-    sed -i 's/mdns4_minimal dns/dns mdns4_minimal/g' /etc/nsswitch.conf
+if grep -q "mdns4_minimal \[NOTFOUND=return\]" /etc/nsswitch.conf; then
+    sed -i 's/mdns4_minimal \[NOTFOUND=return\]/dns mdns4_minimal/' /etc/nsswitch.conf
 fi
 
 # --- PRE-SEEDING KERBEROS & INSTALLING PACKAGES ---
