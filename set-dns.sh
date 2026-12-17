@@ -15,8 +15,8 @@ echo "======================================================================"
 echo " Starting Active Directory DNS Configuration"
 echo "======================================================================"
 
-# --- 1. PERMANENT DNS RESOLUTION (DC ONLY) ---
-echo "[1/3] Configuring primary DC DNS ..."
+# --- PERMANENT DNS RESOLUTION (DC ONLY) ---
+echo "[1/4] Configuring global DNS ..."
 
 mkdir -p /etc/systemd/resolved.conf.d
 cat <<EOF > /etc/systemd/resolved.conf.d/ad-dns.conf
@@ -26,14 +26,26 @@ Domains=~$DOMAIN
 MulticastDNS=no
 EOF
 
-# --- 2. DISABLE AVAHI (.LOCAL INTERCEPTION) ---
-echo "[2/3] Disabling avahi-daemon ..."
+# --- CONNECTION DNS RESOLUTION (DC ONLY) ---
+echo "[2/4] Configuring connection DNS ..."
+
+ACTIVE_CON=$(nmcli -t -f NAME connection show --active | head -n1)
+
+nmcli connection modify "$ACTIVE_CON" \
+    ipv4.ignore-auto-dns yes \
+    ipv4.dns "$DC_IP" \
+    ipv4.dns-search "$DOMAIN"
+
+nmcli connection up "$ACTIVE_CON" > /dev/null
+
+# --- DISABLE AVAHI (.LOCAL INTERCEPTION) ---
+echo "[3/4] Disabling avahi-daemon ..."
 
 systemctl disable --now avahi-daemon 2>/dev/null || true
 systemctl mask avahi-daemon 2>/dev/null || true
 
-# --- 3. RESTART SERVICES ---
-echo "[3/3] Restarting systemd-resolved ..."
+# --- RESTART SERVICES ---
+echo "[4/4] Restarting systemd-resolved ..."
 
 systemctl restart systemd-resolved
 resolvectl flush-caches
