@@ -3,9 +3,9 @@
 # --- CONFIGURATION VARIABLES ---
 DOMAIN="philh.local"
 REALM="PHILH.LOCAL"
-DC_IP="192.168.1.2"
-FALLBACK_DNS="192.168.1.1"
 AD_USER="Administrator"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # --- PRE-FLIGHT CHECKS ---
 if [ "$(id -u)" -ne 0 ]; then
@@ -17,25 +17,12 @@ echo "======================================================================"
 echo " Starting Active Directory Configuration & Domain Join Process"
 echo "======================================================================"
 
-# --- PERMANENT DNS RESOLUTION WITH FALLBACK ---
-echo "[1/7] Configuring primary DC DNS and fallback via systemd-resolved..."
-sed -i "s/#DNS=/DNS=$DC_IP $FALLBACK_DNS/g" /etc/systemd/resolved.conf
-sed -i "s/#Domains=/Domains=$DOMAIN/g" /etc/systemd/resolved.conf
-
-systemctl daemon-reload
-systemctl restart systemd-resolved
-
-resolvectl flush-caches
-sleep 3
-
-# --- FIX .LOCAL mDNS CONFLICT ---
-echo "[2/7] Adjusting nsswitch.conf for .local domain compatibility..."
-if grep -q "mdns4_minimal \[NOTFOUND=return\]" /etc/nsswitch.conf; then
-    sed -i 's/mdns4_minimal \[NOTFOUND=return\]/dns mdns4_minimal/' /etc/nsswitch.conf
-fi
+# --- PERMANENT DNS RESOLUTION ---
+echo "[1/5] Configuring DNS and .local resolution..."
+bash "$SCRIPT_DIR/set-dns.sh"
 
 # --- PRE-SEEDING KERBEROS & INSTALLING PACKAGES ---
-echo "[3/7] Pre-seeding Kerberos configuration..."
+echo "[2/5] Pre-seeding Kerberos configuration..."
 export DEBIAN_FRONTEND=noninteractive
 
 # A completely flat configuration delivery prevents trailing space/EOF bugs
@@ -46,28 +33,28 @@ echo "krb5-config krb5-config/admin_server string $DOMAIN" | debconf-set-selecti
 apt-get install -y realmd sssd sssd-tools sssd-ad adcli krb5-user packagekit libpam-sss libnss-sss oddjob oddjob-mkhomedir > /dev/null
 
 # --- DOMAIN DISCOVERY AND JOIN ---
-echo "[4/7] Discovering domain environment..."
+echo "[3/5] Discovering domain environment..."
 realm discover "$DOMAIN"
 
-echo "[4.2/7] Clearing potential stale domain attachments..."
+echo "[3.2/5] Clearing potential stale domain attachments..."
 realm leave "$DOMAIN" > /dev/null 2>&1
 
-echo "[4.5/7] Attempting to join the domain as $AD_USER..."
+echo "[3.5/5] Attempting to join the domain as $AD_USER..."
 echo "Please enter the password for $AD_USER@$DOMAIN when prompted below:"
 realm join --user="$AD_USER" "$DOMAIN"
 
 # --- POST-JOIN POSTURE CONFIGURATION ---
-echo "[5/7] Customizing SSSD configuration for shortened login names..."
+echo "[4/5] Customizing SSSD configuration for shortened login names..."
 sed -i 's/use_fully_qualified_names = True/use_fully_qualified_names = False/g' /etc/sssd/sssd.conf
 sed -i 's/fallback_homedir = \/home\/%u@%d/fallback_homedir = \/home\/%u/g' /etc/sssd/sssd.conf
 
 systemctl restart sssd
 
-echo "[5.2/7] Enabling automatic PAM home directory creation on first login..."
+echo "[4.2/5] Enabling automatic PAM home directory creation on first login..."
 pam-auth-update --enable mkhomedir
 
 # --- GRANT SUDO TO DOMAIN ADMINS ---
-echo "[6/7] Granting administrative sudo rights to Domain Admins..."
+echo "[5/5] Granting administrative sudo rights to Domain Admins..."
 SUDOERS_AD_FILE="/etc/sudoers.d/domain-admins"
 
 echo "%Domain\ Admins ALL=(ALL:ALL) NOPASSWD: ALL" > "$SUDOERS_AD_FILE"
