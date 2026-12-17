@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # --- CONFIGURATION VARIABLES ---
-DOMAIN="philh.local"
-DC_IP="192.168.1.2"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/config.sh"
 
 # --- PRE-FLIGHT CHECKS ---
 if [ "$(id -u)" -ne 0 ]; then

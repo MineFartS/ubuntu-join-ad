@@ -1,11 +1,8 @@
 #!/bin/bash
 
 # --- CONFIGURATION VARIABLES ---
-DOMAIN="philh.local"
-REALM="PHILH.LOCAL"
-AD_USER="Administrator"
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$SCRIPT_DIR/config.sh"
 
 # --- PRE-FLIGHT CHECKS ---
 if [ "$(id -u)" -ne 0 ]; then
